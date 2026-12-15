@@ -70,15 +70,20 @@ function pinnedRequest(url: URL, { method = 'GET', headers = {} }: SafeInit): Pr
       url,
       { method, headers: { ...headers, 'Accept-Encoding': 'identity' }, lookup: guardedLookup, agent: false },
       (res) => {
-        const status = res.statusCode ?? 0;
-        const resHeaders = new Headers();
-        for (const [k, v] of Object.entries(res.headers)) {
-          if (v !== undefined) resHeaders.set(k, Array.isArray(v) ? v.join(', ') : v);
-        }
         res.on('close', () => clearTimeout(timer));
-        const noBody = method === 'HEAD' || status < 200 || status > 599 || [204, 205, 304].includes(status);
-        if (noBody) res.resume();
         try {
+          const status = res.statusCode ?? 0;
+          const resHeaders = new Headers();
+          for (const [k, v] of Object.entries(res.headers)) {
+            if (v === undefined) continue;
+            try {
+              resHeaders.set(k, Array.isArray(v) ? v.join(', ') : v);
+            } catch {
+              // Skip headers the remote sent with a name or value Headers rejects
+            }
+          }
+          const noBody = method === 'HEAD' || status < 200 || status > 599 || [204, 205, 304].includes(status);
+          if (noBody) res.resume();
           resolve(
             new Response(noBody ? null : (Readable.toWeb(res) as ReadableStream<Uint8Array>), {
               status: status >= 200 && status <= 599 ? status : 502,
