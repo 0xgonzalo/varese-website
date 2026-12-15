@@ -26,7 +26,7 @@ export default function ContentForm({
   const [title, setTitle] = useState(item?.title ?? '');
   const [tag, setTag] = useState(item?.tag ?? '');
   const [imageFile, setImageFile] = useState<File | null>(null);
-  // Image taken from the link's preview card; the server copies it to our storage on save
+  // Image shown from the link's preview card; on save the server reads the preview again itself
   const [ogImage, setOgImage] = useState<string | null>(null);
   const [preview, setPreview] = useState<string | null>(item?.image_url ?? null);
   const [removeImage, setRemoveImage] = useState(false);
@@ -120,7 +120,7 @@ export default function ContentForm({
         const blob = await compressImage(imageFile).catch(() => imageFile);
         form.set('flyer', blob, `image.${blob.type.split('/')[1]}`);
       } else if (ogImage) {
-        form.set('og_image', ogImage);
+        form.set('use_preview_image', '1');
       } else if (removeImage) {
         form.set('remove_flyer', '1');
       }

@@ -50,8 +50,8 @@ export default async function TicketsPage() {
           </p>
         </header>
 
-        {/* Dates */}
-        {events.length === 0 && content.length > 0 ? null : events.length === 0 ? (
+        {/* Dates first, then content, as one list */}
+        {events.length === 0 && content.length === 0 ? (
           <div className="border-2 border-white/20 bg-black/40 px-6 py-10 text-center backdrop-blur-sm">
             <p className="text-sm font-semibold uppercase tracking-widest text-white/70">
               No hay fechas anunciadas
@@ -65,23 +65,12 @@ export default async function TicketsPage() {
                 <TicketCard event={event} />
               </li>
             ))}
+            {content.map((item) => (
+              <li key={item.id}>
+                <ContentCard item={item} />
+              </li>
+            ))}
           </ul>
-        )}
-
-        {/* Content */}
-        {content.length > 0 && (
-          <section className={events.length > 0 ? 'mt-12' : ''}>
-            <h2 className="mb-5 text-center text-xs md:text-sm font-semibold uppercase tracking-[0.4em] text-white/60">
-              Contenido
-            </h2>
-            <ul className="flex flex-col gap-4">
-              {content.map((item) => (
-                <li key={item.id}>
-                  <ContentCard item={item} />
-                </li>
-              ))}
-            </ul>
-          </section>
         )}
 
         {/* Footer */}

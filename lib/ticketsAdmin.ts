@@ -1,5 +1,5 @@
 import { putFlyer } from '@/lib/ticketsStore';
-import { fetchRemoteImage } from '@/lib/linkPreview';
+import { fetchLinkPreview, fetchRemoteImage, parsePublicUrl } from '@/lib/linkPreview';
 
 const MAX_FLYER_BYTES = 4 * 1024 * 1024;
 const FLYER_TYPES: Record<string, string> = {
@@ -74,16 +74,20 @@ export async function uploadFlyer(form: FormData): Promise<string | null | { err
   }
 }
 
-// Content image: an uploaded file wins; otherwise the link's preview image (og_image) is copied
-// into our storage so the card doesn't depend on the source site.
-export async function uploadContentImage(form: FormData): Promise<string | null | { error: string }> {
+// Content image: an uploaded file wins; otherwise, when the admin kept the link's preview image,
+// the server reads the preview of the submitted link again (the client never supplies an image
+// URL) and copies that image into our storage so the card doesn't depend on the source site.
+export async function uploadContentImage(form: FormData, link: string): Promise<string | null | { error: string }> {
   const uploaded = await uploadFlyer(form);
   if (uploaded) return uploaded;
+  if (form.get('use_preview_image') !== '1') return null;
 
-  const ogImage = str(form, 'og_image');
-  if (!ogImage) return null;
-  const remote = await fetchRemoteImage(ogImage);
-  if (!remote) return { error: 'No se pudo traer la imagen del link. Subí una a mano o quitala.' };
+  const failed = { error: 'No se pudo traer la imagen del link. Subí una a mano o quitala.' };
+  const url = parsePublicUrl(link);
+  if (!url) return failed;
+  const preview = await fetchLinkPreview(url).catch(() => null);
+  const remote = preview?.image ? await fetchRemoteImage(preview.image) : null;
+  if (!remote) return failed;
   try {
     return await putFlyer(remote.blob, remote.ext);
   } catch (err) {
@@ -100,7 +104,7 @@ export async function parseItemForm(form: FormData): Promise<ItemInput | { error
   if (form.get('kind') === 'content') {
     const fields = parseContentFields(form);
     if (typeof fields === 'string') return { error: fields };
-    const image = await uploadContentImage(form);
+    const image = await uploadContentImage(form, fields.url);
     if (image && typeof image === 'object') return image;
     return { kind: 'content', fields, image };
   }

@@ -1,4 +1,7 @@
 // Server-side link previews for the tickets admin: reads a page's Open Graph card.
+import { lookup } from 'node:dns/promises';
+import { BlockList, isIP } from 'node:net';
+
 const UA = 'Mozilla/5.0 (compatible; LinkPreview/1.0)';
 const TIMEOUT_MS = 7000;
 const MAX_HTML_BYTES = 1_500_000;
@@ -10,7 +13,58 @@ const IMAGE_TYPES: Record<string, string> = {
   'image/webp': 'webp',
 };
 
-// Public http(s) URLs only: no localhost, internal names or IP literals
+const MAX_REDIRECTS = 4;
+
+// Loopback, private, link-local, CGNAT, ULA and other non-public ranges
+const blocked = new BlockList();
+for (const [net, bits] of [
+  ['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16],
+  ['172.16.0.0', 12], ['192.0.0.0', 24], ['192.168.0.0', 16], ['198.18.0.0', 15], ['224.0.0.0', 3],
+] as const) {
+  blocked.addSubnet(net, bits, 'ipv4');
+}
+for (const [net, bits] of [
+  ['::', 127], ['64:ff9b::', 96], ['fc00::', 7], ['fe80::', 10], ['ff00::', 8],
+] as const) {
+  blocked.addSubnet(net, bits, 'ipv6');
+}
+
+function isPublicAddress(address: string) {
+  const family = isIP(address);
+  if (family === 4) return !blocked.check(address, 'ipv4');
+  if (family !== 6) return false;
+  // IPv4-mapped IPv6 is judged as the IPv4 address it wraps
+  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(address);
+  if (mapped) return !blocked.check(mapped[1], 'ipv4');
+  return !/^::ffff:/i.test(address) && !blocked.check(address, 'ipv6');
+}
+
+// Fetches only public hosts: every hop (including redirects) must be a public http(s) URL on a
+// default port whose DNS records all point at public addresses.
+async function safeFetch(start: URL, init: RequestInit): Promise<Response> {
+  let url = start;
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    const checked = parsePublicUrl(url.href);
+    if (!checked) throw new Error('blocked url');
+    const addresses = await lookup(checked.hostname, { all: true });
+    if (addresses.length === 0 || !addresses.every((a) => isPublicAddress(a.address))) {
+      throw new Error('blocked address');
+    }
+    const res = await fetch(checked, {
+      ...init,
+      redirect: 'manual',
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+      cache: 'no-store',
+    });
+    const location = res.status >= 300 && res.status < 400 ? res.headers.get('location') : null;
+    if (!location) return res;
+    await res.body?.cancel().catch(() => {});
+    url = new URL(location, checked);
+  }
+  throw new Error('too many redirects');
+}
+
+// Public http(s) URLs only: default ports, no credentials, no localhost, internal names or IP literals
 export function parsePublicUrl(raw: string): URL | null {
   let u: URL;
   try {
@@ -19,6 +73,7 @@ export function parsePublicUrl(raw: string): URL | null {
     return null;
   }
   if (u.protocol !== 'https:' && u.protocol !== 'http:') return null;
+  if (u.port || u.username || u.password) return null;
   const host = u.hostname.toLowerCase();
   if (
     !host.includes('.') ||
@@ -84,6 +139,7 @@ async function youTubePreview(url: URL): Promise<LinkPreview | null> {
   const res = await fetch(`https://www.youtube.com/oembed?format=json&url=${encodeURIComponent(url.href)}`, {
     signal: AbortSignal.timeout(TIMEOUT_MS),
     cache: 'no-store',
+    redirect: 'error',
   });
   if (!res.ok) return null;
   const json = (await res.json()) as { title?: string; thumbnail_url?: string };
@@ -91,7 +147,7 @@ async function youTubePreview(url: URL): Promise<LinkPreview | null> {
   // oEmbed gives the small letterboxed thumbnail; prefer the full 16:9 one when it exists
   const big = image?.replace(/\/hqdefault\.jpg$/, '/maxresdefault.jpg');
   if (big && big !== image) {
-    const head = await fetch(big, { method: 'HEAD', signal: AbortSignal.timeout(TIMEOUT_MS) }).catch(() => null);
+    const head = await safeFetch(new URL(big), { method: 'HEAD' }).catch(() => null);
     if (head?.ok) image = big;
   }
   return { title: json.title ?? null, image };
@@ -103,10 +159,8 @@ export async function fetchLinkPreview(url: URL): Promise<LinkPreview> {
     if (yt) return yt;
   }
 
-  const res = await fetch(url, {
+  const res = await safeFetch(url, {
     headers: { 'User-Agent': UA, Accept: 'text/html,application/xhtml+xml', 'Accept-Language': 'es-AR,es;q=0.9,en;q=0.8' },
-    signal: AbortSignal.timeout(TIMEOUT_MS),
-    cache: 'no-store',
   });
   if (!res.ok) throw new Error(`preview fetch failed: ${res.status}`);
   const html = await readCapped(res, MAX_HTML_BYTES);
@@ -135,10 +189,8 @@ export async function fetchRemoteImage(raw: string): Promise<{ blob: Blob; ext: 
   const url = parsePublicUrl(raw);
   if (!url) return null;
   try {
-    const res = await fetch(url, {
+    const res = await safeFetch(url, {
       headers: { 'User-Agent': UA, Accept: 'image/webp,image/jpeg,image/png' },
-      signal: AbortSignal.timeout(TIMEOUT_MS),
-      cache: 'no-store',
     });
     if (!res.ok) return null;
     const type = (res.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
