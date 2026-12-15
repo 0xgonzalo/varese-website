@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
-import type { TicketEvent } from '@/lib/tickets';
+import type { ContentItem, TicketEvent } from '@/lib/tickets';
 import { isAdmin } from '@/lib/ticketsServer';
-import { isStoreConfigured, readEvents } from '@/lib/ticketsStore';
+import { isStoreConfigured, readItems, splitItems } from '@/lib/ticketsStore';
 import AdminLogin from '@/components/tickets/AdminLogin';
 import AdminPanel from '@/components/tickets/AdminPanel';
 
@@ -16,15 +16,16 @@ export default async function TicketsAdminPage() {
   if (!(await isAdmin())) return <AdminLogin />;
 
   let events: TicketEvent[] = [];
+  let content: ContentItem[] = [];
   let loadError = !isStoreConfigured();
   if (!loadError) {
     try {
-      events = (await readEvents()).sort((a, b) => a.event_date.localeCompare(b.event_date));
+      ({ events, content } = splitItems(await readItems()));
     } catch (err) {
       console.error('tickets admin read failed', err);
       loadError = true;
     }
   }
 
-  return <AdminPanel events={events} loadError={loadError} />;
+  return <AdminPanel events={events} content={content} loadError={loadError} />;
 }

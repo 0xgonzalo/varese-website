@@ -7,19 +7,19 @@ import Tour from '@/components/Tour';
 import LiveSet from '@/components/LiveSet';
 import Footer from '@/components/Footer';
 import HomeTickets from '@/components/tickets/HomeTickets';
-import { getUpcomingEvents } from '@/lib/ticketsStore';
+import { getLinktree } from '@/lib/ticketsStore';
 
 export const revalidate = 300;
 
 export default async function Home() {
-  const events = await getUpcomingEvents();
+  const { events, content } = await getLinktree();
   // const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   return (
     <LanguageProvider>
       <div className="relative w-full">
         {/* <PresaveHero mobileMenuOpen={mobileMenuOpen} setMobileMenuOpen={setMobileMenuOpen} /> */}
-        <HomeTickets events={events} />
+        <HomeTickets events={events} content={content} />
         <Hero />
         <Music />
         <Tour />

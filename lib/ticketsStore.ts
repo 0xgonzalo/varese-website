@@ -1,7 +1,8 @@
 import { del, list, put } from '@vercel/blob';
-import { todayInBuenosAires, type TicketEvent } from '@/lib/tickets';
+import { isContent, todayInBuenosAires, type ContentItem, type LinkItem, type TicketEvent } from '@/lib/tickets';
 
-// All dates live in one JSON file in Vercel Blob; flyers are separate blobs under flyers/.
+// All dates and content items live in one JSON file in Vercel Blob; images (flyers and content
+// thumbnails) are separate blobs under flyers/.
 // The public Blob CDN ignores query strings and caches by pathname (including 404s for deleted
 // blobs), so the JSON is never overwritten and no pathname is ever reused: each save writes
 // data/tickets-v<n+1>-<random>.json and readers pick the highest version via list() (API, always
@@ -38,44 +39,55 @@ async function listVersions(): Promise<Version[]> {
   return versions.sort((a, b) => b.n - a.n || a.suffix.localeCompare(b.suffix));
 }
 
-async function readLatest(): Promise<{ events: TicketEvent[]; version: number; versions: Version[] }> {
+async function readLatest(): Promise<{ items: LinkItem[]; version: number; versions: Version[] }> {
   const versions = await listVersions();
   const latest = versions[0];
-  if (!latest) return { events: [], version: 0, versions };
+  if (!latest) return { items: [], version: 0, versions };
   // Version pathnames are unique and never overwritten, so caching their body is always safe
   const res = await fetch(latest.url, { cache: 'force-cache' });
   if (!res.ok) throw new Error(`tickets read failed: ${res.status}`);
   const parsed = await res.json();
   if (!Array.isArray(parsed)) throw new Error('tickets data is corrupted');
-  return { events: parsed as TicketEvent[], version: latest.n, versions };
+  return { items: parsed as LinkItem[], version: latest.n, versions };
 }
 
-export async function readEvents(): Promise<TicketEvent[]> {
-  return (await readLatest()).events;
+export async function readItems(): Promise<LinkItem[]> {
+  return (await readLatest()).items;
 }
 
-// Public pages: upcoming dates only (Buenos Aires day), soonest first. Never throws so a Blob
-// hiccup can't take the home page down.
-export async function getUpcomingEvents(): Promise<TicketEvent[]> {
-  if (!isStoreConfigured()) return [];
+export function splitItems(items: LinkItem[]): { events: TicketEvent[]; content: ContentItem[] } {
+  const events: TicketEvent[] = [];
+  const content: ContentItem[] = [];
+  for (const item of items) {
+    if (isContent(item)) content.push(item);
+    else events.push(item);
+  }
+  events.sort((a, b) => a.event_date.localeCompare(b.event_date));
+  content.sort((a, b) => b.created_at.localeCompare(a.created_at));
+  return { events, content };
+}
+
+// Public pages: upcoming dates (Buenos Aires day, soonest first) plus content (newest first).
+// Never throws so a Blob hiccup can't take the home page down.
+export async function getLinktree(): Promise<{ events: TicketEvent[]; content: ContentItem[] }> {
+  if (!isStoreConfigured()) return { events: [], content: [] };
   try {
     const today = todayInBuenosAires();
-    return (await readEvents())
-      .filter((e) => e.event_date >= today)
-      .sort((a, b) => a.event_date.localeCompare(b.event_date));
+    const { events, content } = splitItems(await readItems());
+    return { events: events.filter((e) => e.event_date >= today), content };
   } catch (err) {
     console.error('tickets read failed', err);
-    return [];
+    return { events: [], content: [] };
   }
 }
 
-export async function mutateEvents<R>(fn: (events: TicketEvent[]) => { events: TicketEvent[]; result: R }): Promise<R> {
+export async function mutateItems<R>(fn: (items: LinkItem[]) => { items: LinkItem[]; result: R }): Promise<R> {
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
     if (attempt > 0) await sleep(150 * attempt);
-    const { events, version, versions } = await readLatest();
-    const next = fn(events);
+    const { items, version, versions } = await readLatest();
+    const next = fn(items);
     const n = version + 1;
-    const mine = await put(`${VERSION_PREFIX}${n}-${randomSuffix()}.json`, JSON.stringify(next.events), {
+    const mine = await put(`${VERSION_PREFIX}${n}-${randomSuffix()}.json`, JSON.stringify(next.items), {
       access: 'public',
       contentType: 'application/json',
       addRandomSuffix: false,

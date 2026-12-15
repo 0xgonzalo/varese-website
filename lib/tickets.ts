@@ -23,3 +23,25 @@ export function formatEventDate(isoDate: string) {
 export function todayInBuenosAires() {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' }).format(new Date());
 }
+
+// Linktree content (videos, releases, etc). Unlike dates it never expires.
+export interface ContentItem {
+  id: string;
+  kind: 'content';
+  title: string;
+  url: string;
+  tag: string; // short optional label, e.g. "VIDEO"
+  image_url: string | null;
+  created_at: string; // ISO timestamp
+}
+
+// Dates saved before content existed have no `kind`
+export type LinkItem = (TicketEvent & { kind?: 'event' }) | ContentItem;
+
+export function isContent(item: LinkItem): item is ContentItem {
+  return item.kind === 'content';
+}
+
+export function itemImage(item: LinkItem): string | null {
+  return isContent(item) ? item.image_url : item.flyer_url;
+}

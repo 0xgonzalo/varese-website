@@ -1,9 +1,9 @@
 import { NextResponse } from 'next/server';
 import { revalidatePath } from 'next/cache';
 import { isAdmin } from '@/lib/ticketsServer';
-import { deleteFlyer, isStoreConfigured, mutateEvents } from '@/lib/ticketsStore';
-import { parseEventFields, uploadFlyer } from '@/lib/ticketsAdmin';
-import type { TicketEvent } from '@/lib/tickets';
+import { deleteFlyer, isStoreConfigured, mutateItems } from '@/lib/ticketsStore';
+import { parseItemForm } from '@/lib/ticketsAdmin';
+import { isContent, itemImage, type LinkItem } from '@/lib/tickets';
 
 export const runtime = 'nodejs';
 
@@ -19,40 +19,40 @@ export async function PATCH(req: Request, { params }: Ctx) {
   const form = await req.formData().catch(() => null);
   if (!form) return NextResponse.json({ error: 'Datos inválidos' }, { status: 400 });
 
-  const fields = parseEventFields(form);
-  if (typeof fields === 'string') return NextResponse.json({ error: fields }, { status: 400 });
+  const input = await parseItemForm(form);
+  if ('error' in input) return NextResponse.json(input, { status: 400 });
+  const removeImage = form.get('remove_flyer') === '1';
 
-  const flyer = await uploadFlyer(form);
-  if (flyer && typeof flyer === 'object') return NextResponse.json(flyer, { status: 400 });
-  const removeFlyer = form.get('remove_flyer') === '1';
-
-  let result: { event: TicketEvent; oldFlyer: string | null } | null;
+  let result: { item: LinkItem; oldImage: string | null } | null;
   try {
-    result = await mutateEvents((events) => {
-      const current = events.find((e) => e.id === id);
-      if (!current) return { events, result: null };
-      const event: TicketEvent = {
-        ...current,
-        ...fields,
-        flyer_url: flyer ?? (removeFlyer ? null : current.flyer_url),
-      };
-      return { events: events.map((e) => (e.id === id ? event : e)), result: { event, oldFlyer: current.flyer_url } };
+    result = await mutateItems((items) => {
+      const current = items.find((i) => i.id === id);
+      // The form's kind has to match the stored item
+      if (!current || isContent(current) !== (input.kind === 'content')) return { items, result: null };
+      const image = input.image ?? (removeImage ? null : itemImage(current));
+      const item: LinkItem =
+        isContent(current) && input.kind === 'content'
+          ? { ...current, ...input.fields, image_url: image }
+          : !isContent(current) && input.kind === 'event'
+            ? { ...current, ...input.fields, flyer_url: image }
+            : current;
+      return { items: items.map((i) => (i.id === id ? item : i)), result: { item, oldImage: itemImage(current) } };
     });
   } catch (err) {
     console.error('tickets update failed', err);
-    await deleteFlyer(flyer);
-    return NextResponse.json({ error: 'No se pudo guardar la fecha' }, { status: 500 });
+    await deleteFlyer(input.image);
+    return NextResponse.json({ error: 'No se pudo guardar' }, { status: 500 });
   }
 
   if (!result) {
-    await deleteFlyer(flyer);
+    await deleteFlyer(input.image);
     return notFound();
   }
-  if (result.oldFlyer !== result.event.flyer_url) await deleteFlyer(result.oldFlyer);
+  if (result.oldImage !== itemImage(result.item)) await deleteFlyer(result.oldImage);
 
   revalidatePath('/tickets');
   revalidatePath('/');
-  return NextResponse.json({ event: result.event });
+  return NextResponse.json({ item: result.item });
 }
 
 export async function DELETE(_req: Request, { params }: Ctx) {
@@ -61,19 +61,19 @@ export async function DELETE(_req: Request, { params }: Ctx) {
 
   const { id } = await params;
 
-  let removed: TicketEvent | null;
+  let removed: LinkItem | null;
   try {
-    removed = await mutateEvents((events) => ({
-      events: events.filter((e) => e.id !== id),
-      result: events.find((e) => e.id === id) ?? null,
+    removed = await mutateItems((items) => ({
+      items: items.filter((i) => i.id !== id),
+      result: items.find((i) => i.id === id) ?? null,
     }));
   } catch (err) {
     console.error('tickets delete failed', err);
-    return NextResponse.json({ error: 'No se pudo eliminar la fecha' }, { status: 500 });
+    return NextResponse.json({ error: 'No se pudo eliminar' }, { status: 500 });
   }
 
   if (!removed) return notFound();
-  await deleteFlyer(removed.flyer_url);
+  await deleteFlyer(itemImage(removed));
 
   revalidatePath('/tickets');
   revalidatePath('/');

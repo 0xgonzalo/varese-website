@@ -1,4 +1,5 @@
 import { putFlyer } from '@/lib/ticketsStore';
+import { fetchRemoteImage } from '@/lib/linkPreview';
 
 const MAX_FLYER_BYTES = 4 * 1024 * 1024;
 const FLYER_TYPES: Record<string, string> = {
@@ -14,13 +15,29 @@ export interface EventFields {
   ticket_url: string;
 }
 
+export interface ContentFields {
+  title: string;
+  url: string;
+  tag: string;
+}
+
+function isHttpUrl(raw: string) {
+  try {
+    const u = new URL(raw);
+    return u.protocol === 'https:' || u.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+const str = (form: FormData, k: string) => String(form.get(k) ?? '').trim();
+
 export function parseEventFields(form: FormData): EventFields | string {
-  const str = (k: string) => String(form.get(k) ?? '').trim();
   const fields = {
-    title: str('title'),
-    event_date: str('event_date'),
-    venue: str('venue'),
-    ticket_url: str('ticket_url'),
+    title: str(form, 'title'),
+    event_date: str(form, 'event_date'),
+    venue: str(form, 'venue'),
+    ticket_url: str(form, 'ticket_url'),
   };
 
   if (!fields.title || fields.title.length > 200) return 'Título inválido';
@@ -28,12 +45,15 @@ export function parseEventFields(form: FormData): EventFields | string {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(fields.event_date) || isNaN(Date.parse(fields.event_date))) {
     return 'Fecha inválida';
   }
-  try {
-    const u = new URL(fields.ticket_url);
-    if (u.protocol !== 'https:' && u.protocol !== 'http:') throw new Error();
-  } catch {
-    return 'Link de entradas inválido';
-  }
+  if (!isHttpUrl(fields.ticket_url)) return 'Link de entradas inválido';
+  return fields;
+}
+
+export function parseContentFields(form: FormData): ContentFields | string {
+  const fields = { title: str(form, 'title'), url: str(form, 'url'), tag: str(form, 'tag') };
+  if (!fields.title || fields.title.length > 200) return 'Nombre inválido';
+  if (fields.tag.length > 30) return 'Etiqueta demasiado larga';
+  if (!isHttpUrl(fields.url)) return 'Link inválido';
   return fields;
 }
 
@@ -43,13 +63,50 @@ export async function uploadFlyer(form: FormData): Promise<string | null | { err
   if (!(file instanceof File) || file.size === 0) return null;
 
   const ext = FLYER_TYPES[file.type];
-  if (!ext) return { error: 'El flyer tiene que ser JPG, PNG o WEBP' };
-  if (file.size > MAX_FLYER_BYTES) return { error: 'El flyer pesa más de 4MB' };
+  if (!ext) return { error: 'La imagen tiene que ser JPG, PNG o WEBP' };
+  if (file.size > MAX_FLYER_BYTES) return { error: 'La imagen pesa más de 4MB' };
 
   try {
     return await putFlyer(file, ext);
   } catch (err) {
     console.error('flyer upload failed', err);
-    return { error: 'No se pudo subir el flyer' };
+    return { error: 'No se pudo subir la imagen' };
   }
+}
+
+// Content image: an uploaded file wins; otherwise the link's preview image (og_image) is copied
+// into our storage so the card doesn't depend on the source site.
+export async function uploadContentImage(form: FormData): Promise<string | null | { error: string }> {
+  const uploaded = await uploadFlyer(form);
+  if (uploaded) return uploaded;
+
+  const ogImage = str(form, 'og_image');
+  if (!ogImage) return null;
+  const remote = await fetchRemoteImage(ogImage);
+  if (!remote) return { error: 'No se pudo traer la imagen del link. Subí una a mano o quitala.' };
+  try {
+    return await putFlyer(remote.blob, remote.ext);
+  } catch (err) {
+    console.error('content image upload failed', err);
+    return { error: 'No se pudo subir la imagen' };
+  }
+}
+
+export type ItemInput =
+  | { kind: 'event'; fields: EventFields; image: string | null }
+  | { kind: 'content'; fields: ContentFields; image: string | null };
+
+export async function parseItemForm(form: FormData): Promise<ItemInput | { error: string }> {
+  if (form.get('kind') === 'content') {
+    const fields = parseContentFields(form);
+    if (typeof fields === 'string') return { error: fields };
+    const image = await uploadContentImage(form);
+    if (image && typeof image === 'object') return image;
+    return { kind: 'content', fields, image };
+  }
+  const fields = parseEventFields(form);
+  if (typeof fields === 'string') return { error: fields };
+  const image = await uploadFlyer(form);
+  if (image && typeof image === 'object') return image;
+  return { kind: 'event', fields, image };
 }

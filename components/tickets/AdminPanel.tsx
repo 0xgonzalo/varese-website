@@ -3,35 +3,24 @@
 import { useEffect, useRef, useState, FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import { HiPencil, HiTrash, HiPlus, HiX, HiPhotograph, HiExternalLink } from 'react-icons/hi';
-import { formatEventDate, todayInBuenosAires, type TicketEvent } from '@/lib/tickets';
-
-const MAX_FLYER_SIDE = 1600;
-
-const inputClass =
-  'w-full border border-white/40 bg-black px-4 py-3 text-base text-white placeholder-white/40 focus:border-white focus:outline-none transition-colors';
-const labelClass = 'mb-1.5 block text-[11px] font-semibold uppercase tracking-widest text-white/60';
-
-// Resize big flyers in the browser so uploads stay under the function body limit
-async function compressFlyer(file: File): Promise<Blob> {
-  const bitmap = await createImageBitmap(file);
-  const scale = Math.min(1, MAX_FLYER_SIDE / Math.max(bitmap.width, bitmap.height));
-  const canvas = document.createElement('canvas');
-  canvas.width = Math.round(bitmap.width * scale);
-  canvas.height = Math.round(bitmap.height * scale);
-  canvas.getContext('2d')!.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-  bitmap.close();
-  const toBlob = (type: string) => new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, type, 0.85));
-  // Safari can't encode WebP and silently returns PNG; use JPEG there
-  const webp = await toBlob('image/webp');
-  if (webp?.type === 'image/webp') return webp;
-  return (await toBlob('image/jpeg')) ?? file;
-}
+import { formatEventDate, todayInBuenosAires, type ContentItem, type TicketEvent } from '@/lib/tickets';
+import { compressImage, inputClass, labelClass } from '@/components/tickets/adminShared';
+import ContentForm from '@/components/tickets/ContentForm';
 
 type Editing = TicketEvent | 'new' | null;
 
-export default function AdminPanel({ events, loadError }: { events: TicketEvent[]; loadError: boolean }) {
+export default function AdminPanel({
+  events,
+  content,
+  loadError,
+}: {
+  events: TicketEvent[];
+  content: ContentItem[];
+  loadError: boolean;
+}) {
   const router = useRouter();
   const [editing, setEditing] = useState<Editing>(null);
+  const [editingContent, setEditingContent] = useState<ContentItem | 'new' | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [listError, setListError] = useState('');
@@ -61,6 +50,57 @@ export default function AdminPanel({ events, loadError }: { events: TicketEvent[
     router.refresh();
   }
 
+  function renderActions(id: string, title: string, href: string, onEdit: () => void) {
+    return confirmDelete === id ? (
+      <div className="flex flex-shrink-0 items-center gap-2">
+        <button
+          type="button"
+          onClick={() => handleDelete(id)}
+          disabled={busyId === id}
+          className="cursor-pointer border-2 border-red-400 px-3 py-1.5 text-[11px] font-semibold tracking-widest text-red-400 transition-colors hover:bg-red-400 hover:text-black disabled:opacity-50"
+        >
+          {busyId === id ? '...' : 'ELIMINAR'}
+        </button>
+        <button
+          type="button"
+          onClick={() => setConfirmDelete(null)}
+          aria-label="Cancelar"
+          className="cursor-pointer p-1.5 text-white/60 transition-colors hover:text-white"
+        >
+          <HiX size={18} />
+        </button>
+      </div>
+    ) : (
+      <div className="flex flex-shrink-0 items-center gap-1">
+        <a
+          href={href}
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label="Abrir link"
+          className="p-2 text-white/60 transition-colors hover:text-white"
+        >
+          <HiExternalLink size={18} />
+        </a>
+        <button
+          type="button"
+          onClick={onEdit}
+          aria-label={`Editar ${title}`}
+          className="cursor-pointer p-2 text-white/60 transition-colors hover:text-white"
+        >
+          <HiPencil size={18} />
+        </button>
+        <button
+          type="button"
+          onClick={() => setConfirmDelete(id)}
+          aria-label={`Eliminar ${title}`}
+          className="cursor-pointer p-2 text-white/60 transition-colors hover:text-red-400"
+        >
+          <HiTrash size={18} />
+        </button>
+      </div>
+    );
+  }
+
   function renderRow(event: TicketEvent, isPast: boolean) {
     const { date, month, day } = formatEventDate(event.event_date);
     return (
@@ -85,54 +125,28 @@ export default function AdminPanel({ events, loadError }: { events: TicketEvent[
           <p className="truncate text-sm text-white/60">{event.venue}</p>
         </div>
 
-        {confirmDelete === event.id ? (
-          <div className="flex flex-shrink-0 items-center gap-2">
-            <button
-              type="button"
-              onClick={() => handleDelete(event.id)}
-              disabled={busyId === event.id}
-              className="cursor-pointer border-2 border-red-400 px-3 py-1.5 text-[11px] font-semibold tracking-widest text-red-400 transition-colors hover:bg-red-400 hover:text-black disabled:opacity-50"
-            >
-              {busyId === event.id ? '...' : 'ELIMINAR'}
-            </button>
-            <button
-              type="button"
-              onClick={() => setConfirmDelete(null)}
-              aria-label="Cancelar"
-              className="cursor-pointer p-1.5 text-white/60 transition-colors hover:text-white"
-            >
-              <HiX size={18} />
-            </button>
-          </div>
-        ) : (
-          <div className="flex flex-shrink-0 items-center gap-1">
-            <a
-              href={event.ticket_url}
-              target="_blank"
-              rel="noopener noreferrer"
-              aria-label="Abrir link de entradas"
-              className="p-2 text-white/60 transition-colors hover:text-white"
-            >
-              <HiExternalLink size={18} />
-            </a>
-            <button
-              type="button"
-              onClick={() => setEditing(event)}
-              aria-label={`Editar ${event.title}`}
-              className="cursor-pointer p-2 text-white/60 transition-colors hover:text-white"
-            >
-              <HiPencil size={18} />
-            </button>
-            <button
-              type="button"
-              onClick={() => setConfirmDelete(event.id)}
-              aria-label={`Eliminar ${event.title}`}
-              className="cursor-pointer p-2 text-white/60 transition-colors hover:text-red-400"
-            >
-              <HiTrash size={18} />
-            </button>
-          </div>
-        )}
+        {renderActions(event.id, event.title, event.ticket_url, () => setEditing(event))}
+      </li>
+    );
+  }
+
+  function renderContentRow(item: ContentItem) {
+    return (
+      <li key={item.id} className="flex items-center gap-4 border-2 border-white/20 bg-white/5 p-3">
+        <div className="relative w-24 flex-shrink-0 aspect-video overflow-hidden border border-white/10 bg-white/5">
+          {item.image_url ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={item.image_url} alt="" className="h-full w-full object-cover" />
+          ) : (
+            <HiPhotograph className="absolute inset-0 m-auto text-white/30" size={20} />
+          )}
+        </div>
+        <div className="min-w-0 flex-1">
+          {item.tag && <p className="text-xs font-semibold uppercase tracking-widest text-white/60">{item.tag}</p>}
+          <p className="truncate font-bold uppercase tracking-wider text-white">{item.title}</p>
+          <p className="truncate text-sm text-white/60">{item.url.replace(/^https?:\/\/(www\.)?/, '')}</p>
+        </div>
+        {renderActions(item.id, item.title, item.url, () => setEditingContent(item))}
       </li>
     );
   }
@@ -155,19 +169,29 @@ export default function AdminPanel({ events, loadError }: { events: TicketEvent[
           </div>
         </header>
 
-        <button
-          type="button"
-          onClick={() => setEditing('new')}
-          className="group relative mb-8 flex w-full cursor-pointer items-center justify-center gap-2 overflow-hidden border-2 border-white px-8 py-3.5 text-sm font-semibold tracking-widest text-white transition-all duration-300 hover:scale-[1.02]"
-        >
-          <HiPlus size={18} className="relative z-10" />
-          <span className="relative z-10">AGREGAR FECHA</span>
-          <div className="absolute inset-0 bg-white opacity-0 transition-opacity duration-300 group-hover:opacity-10" />
-        </button>
+        <div className="mb-8 grid grid-cols-1 gap-3 sm:grid-cols-2">
+          {(
+            [
+              ['AGREGAR FECHA', () => setEditing('new')],
+              ['AGREGAR CONTENIDO', () => setEditingContent('new')],
+            ] as const
+          ).map(([label, onClick]) => (
+            <button
+              key={label}
+              type="button"
+              onClick={onClick}
+              className="group relative flex w-full cursor-pointer items-center justify-center gap-2 overflow-hidden border-2 border-white px-6 py-3.5 text-sm font-semibold tracking-widest text-white transition-all duration-300 hover:scale-[1.02]"
+            >
+              <HiPlus size={18} className="relative z-10" />
+              <span className="relative z-10">{label}</span>
+              <div className="absolute inset-0 bg-white opacity-0 transition-opacity duration-300 group-hover:opacity-10" />
+            </button>
+          ))}
+        </div>
 
         {loadError && (
           <p className="mb-6 border border-red-400/50 px-4 py-3 text-sm text-red-400">
-            No se pudieron cargar las fechas. Revisá la configuración del servidor.
+            No se pudieron cargar los datos. Revisá la configuración del servidor.
           </p>
         )}
         {listError && <p className="mb-4 text-sm text-red-400">{listError}</p>}
@@ -185,6 +209,19 @@ export default function AdminPanel({ events, loadError }: { events: TicketEvent[
           )}
         </section>
 
+        <section className="mt-10">
+          <h2 className="mb-3 text-[11px] font-semibold uppercase tracking-widest text-white/60">
+            Contenido ({content.length}) · no vence
+          </h2>
+          {content.length === 0 ? (
+            <p className="border-2 border-white/10 px-4 py-8 text-center text-sm text-white/40">
+              No hay contenido cargado
+            </p>
+          ) : (
+            <ul className="flex flex-col gap-3">{content.map(renderContentRow)}</ul>
+          )}
+        </section>
+
         {past.length > 0 && (
           <section className="mt-10">
             <h2 className="mb-3 text-[11px] font-semibold uppercase tracking-widest text-white/60">
@@ -194,6 +231,18 @@ export default function AdminPanel({ events, loadError }: { events: TicketEvent[
           </section>
         )}
       </div>
+
+      {editingContent && (
+        <ContentForm
+          key={editingContent === 'new' ? 'new-content' : editingContent.id}
+          item={editingContent === 'new' ? null : editingContent}
+          onClose={() => setEditingContent(null)}
+          onSaved={() => {
+            setEditingContent(null);
+            router.refresh();
+          }}
+        />
+      )}
 
       {editing && (
         <EventForm
@@ -270,7 +319,7 @@ function EventForm({
       form.set('venue', venue);
       form.set('ticket_url', ticketUrl);
       if (flyerFile) {
-        const blob = await compressFlyer(flyerFile).catch(() => flyerFile);
+        const blob = await compressImage(flyerFile).catch(() => flyerFile);
         form.set('flyer', blob, `flyer.${blob.type.split('/')[1]}`);
       }
       if (removeFlyer && !flyerFile) form.set('remove_flyer', '1');

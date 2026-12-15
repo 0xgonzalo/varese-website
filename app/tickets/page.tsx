@@ -1,18 +1,19 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { FaSpotify, FaYoutube, FaInstagram, FaTiktok } from 'react-icons/fa';
-import { getUpcomingEvents } from '@/lib/ticketsStore';
+import { getLinktree } from '@/lib/ticketsStore';
 import TicketCard from '@/components/tickets/TicketCard';
+import ContentCard from '@/components/tickets/ContentCard';
 
 export const revalidate = 300;
 
 export const metadata: Metadata = {
   title: 'Tickets',
-  description: 'Próximas fechas de Varese. Conseguí tus entradas.',
+  description: 'Próximas fechas, videos y contenido de Varese. Conseguí tus entradas.',
   alternates: { canonical: '/tickets' },
   openGraph: {
     title: 'Varese | Tickets',
-    description: 'Próximas fechas de Varese. Conseguí tus entradas.',
+    description: 'Próximas fechas, videos y contenido de Varese. Conseguí tus entradas.',
     url: 'https://varesemusica.com/tickets',
     images: [{ url: '/og/og-image.jpg', width: 1200, height: 1200, alt: 'Varese' }],
   },
@@ -26,7 +27,7 @@ const SOCIALS = [
 ];
 
 export default async function TicketsPage() {
-  const events = await getUpcomingEvents();
+  const { events, content } = await getLinktree();
 
   return (
     <main className="relative min-h-screen w-full overflow-hidden bg-black">
@@ -50,7 +51,7 @@ export default async function TicketsPage() {
         </header>
 
         {/* Dates */}
-        {events.length === 0 ? (
+        {events.length === 0 && content.length > 0 ? null : events.length === 0 ? (
           <div className="border-2 border-white/20 bg-black/40 px-6 py-10 text-center backdrop-blur-sm">
             <p className="text-sm font-semibold uppercase tracking-widest text-white/70">
               No hay fechas anunciadas
@@ -65,6 +66,22 @@ export default async function TicketsPage() {
               </li>
             ))}
           </ul>
+        )}
+
+        {/* Content */}
+        {content.length > 0 && (
+          <section className={events.length > 0 ? 'mt-12' : ''}>
+            <h2 className="mb-5 text-center text-xs md:text-sm font-semibold uppercase tracking-[0.4em] text-white/60">
+              Contenido
+            </h2>
+            <ul className="flex flex-col gap-4">
+              {content.map((item) => (
+                <li key={item.id}>
+                  <ContentCard item={item} />
+                </li>
+              ))}
+            </ul>
+          </section>
         )}
 
         {/* Footer */}
