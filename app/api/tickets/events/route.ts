@@ -3,7 +3,7 @@ import { revalidatePath } from 'next/cache';
 import { isAdmin } from '@/lib/ticketsServer';
 import { deleteFlyer, isStoreConfigured, mutateItems } from '@/lib/ticketsStore';
 import { parseItemForm } from '@/lib/ticketsAdmin';
-import type { LinkItem } from '@/lib/tickets';
+import { orderItems, withPositions, type LinkItem } from '@/lib/tickets';
 
 export const runtime = 'nodejs';
 
@@ -24,7 +24,8 @@ export async function POST(req: Request) {
       ? { id, kind: 'content', ...input.fields, image_url: input.image, created_at: new Date().toISOString() }
       : { id, ...input.fields, flyer_url: input.image };
   try {
-    await mutateItems((items) => ({ items: [...items, item], result: null }));
+    // New links go to the top; the admin can drag them elsewhere
+    await mutateItems((items) => ({ items: withPositions([item, ...orderItems(items)]), result: null }));
   } catch (err) {
     console.error('tickets create failed', err);
     await deleteFlyer(input.image);

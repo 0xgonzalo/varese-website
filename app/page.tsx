@@ -12,14 +12,14 @@ import { getLinktree } from '@/lib/ticketsStore';
 export const revalidate = 300;
 
 export default async function Home() {
-  const { events, content } = await getLinktree();
+  const items = await getLinktree();
   // const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   return (
     <LanguageProvider>
       <div className="relative w-full">
         {/* <PresaveHero mobileMenuOpen={mobileMenuOpen} setMobileMenuOpen={setMobileMenuOpen} /> */}
-        <HomeTickets events={events} content={content} />
+        <HomeTickets items={items} />
         <Hero />
         <Music />
         <Tour />

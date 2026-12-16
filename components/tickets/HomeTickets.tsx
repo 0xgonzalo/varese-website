@@ -3,13 +3,14 @@
 import { useLanguage } from '@/contexts/LanguageContext';
 import TicketCard from '@/components/tickets/TicketCard';
 import ContentCard from '@/components/tickets/ContentCard';
-import type { ContentItem, TicketEvent } from '@/lib/tickets';
+import { isContent, type LinkItem } from '@/lib/tickets';
 
-export default function HomeTickets({ events, content }: { events: TicketEvent[]; content: ContentItem[] }) {
+export default function HomeTickets({ items }: { items: LinkItem[] }) {
   const { language } = useLanguage();
-  if (events.length === 0 && content.length === 0) return null;
+  if (items.length === 0) return null;
 
   const es = language === 'es';
+  const hasDates = items.some((item) => !isContent(item));
 
   return (
     <section id="tickets" className="relative flex w-full items-center overflow-hidden bg-black md:min-h-screen">
@@ -22,19 +23,18 @@ export default function HomeTickets({ events, content }: { events: TicketEvent[]
       </div>
 
       <div className="relative z-10 mx-auto w-full max-w-lg px-5 py-12 md:max-w-6xl md:px-8 md:py-16">
-        {events.length > 0 && (
+        {hasDates && (
           <h2 className="mb-6 text-3xl md:mb-10 md:text-5xl font-bold italic tracking-wider text-white">TICKETS</h2>
         )}
-        {/* Dates first, then content, as one list */}
+        {/* Dates and content as one list, in the order set from the admin */}
         <ul className="grid grid-cols-1 gap-4 md:grid-cols-2">
-          {events.map((event) => (
-            <li key={event.id}>
-              <TicketCard event={event} cta={es ? 'ENTRADAS' : 'TICKETS'} />
-            </li>
-          ))}
-          {content.map((item) => (
+          {items.map((item) => (
             <li key={item.id}>
-              <ContentCard item={item} cta={es ? 'VER' : 'WATCH'} />
+              {isContent(item) ? (
+                <ContentCard item={item} cta={es ? 'VER' : 'WATCH'} />
+              ) : (
+                <TicketCard event={item} cta={es ? 'ENTRADAS' : 'TICKETS'} />
+              )}
             </li>
           ))}
         </ul>

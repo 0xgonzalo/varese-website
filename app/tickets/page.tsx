@@ -4,6 +4,7 @@ import { FaSpotify, FaYoutube, FaInstagram, FaTiktok } from 'react-icons/fa';
 import { getLinktree } from '@/lib/ticketsStore';
 import TicketCard from '@/components/tickets/TicketCard';
 import ContentCard from '@/components/tickets/ContentCard';
+import { isContent } from '@/lib/tickets';
 
 export const revalidate = 300;
 
@@ -27,7 +28,7 @@ const SOCIALS = [
 ];
 
 export default async function TicketsPage() {
-  const { events, content } = await getLinktree();
+  const items = await getLinktree();
 
   return (
     <main className="relative min-h-screen w-full overflow-hidden bg-black">
@@ -50,8 +51,8 @@ export default async function TicketsPage() {
           </p>
         </header>
 
-        {/* Dates first, then content, as one list */}
-        {events.length === 0 && content.length === 0 ? (
+        {/* Dates and content as one list, in the order set from the admin */}
+        {items.length === 0 ? (
           <div className="border-2 border-white/20 bg-black/40 px-6 py-10 text-center backdrop-blur-sm">
             <p className="text-sm font-semibold uppercase tracking-widest text-white/70">
               No hay fechas anunciadas
@@ -60,15 +61,8 @@ export default async function TicketsPage() {
           </div>
         ) : (
           <ul className="flex flex-col gap-4">
-            {events.map((event) => (
-              <li key={event.id}>
-                <TicketCard event={event} />
-              </li>
-            ))}
-            {content.map((item) => (
-              <li key={item.id}>
-                <ContentCard item={item} />
-              </li>
+            {items.map((item) => (
+              <li key={item.id}>{isContent(item) ? <ContentCard item={item} /> : <TicketCard event={item} />}</li>
             ))}
           </ul>
         )}

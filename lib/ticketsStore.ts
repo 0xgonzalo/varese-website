@@ -1,5 +1,5 @@
 import { del, list, put } from '@vercel/blob';
-import { isContent, todayInBuenosAires, type ContentItem, type LinkItem, type TicketEvent } from '@/lib/tickets';
+import { isVisible, orderItems, todayInBuenosAires, type LinkItem } from '@/lib/tickets';
 
 // All dates and content items live in one JSON file in Vercel Blob; images (flyers and content
 // thumbnails) are separate blobs under flyers/.
@@ -55,29 +55,16 @@ export async function readItems(): Promise<LinkItem[]> {
   return (await readLatest()).items;
 }
 
-export function splitItems(items: LinkItem[]): { events: TicketEvent[]; content: ContentItem[] } {
-  const events: TicketEvent[] = [];
-  const content: ContentItem[] = [];
-  for (const item of items) {
-    if (isContent(item)) content.push(item);
-    else events.push(item);
-  }
-  events.sort((a, b) => a.event_date.localeCompare(b.event_date));
-  content.sort((a, b) => b.created_at.localeCompare(a.created_at));
-  return { events, content };
-}
-
-// Public pages: upcoming dates (Buenos Aires day, soonest first) plus content (newest first).
+// Public pages: dates that haven't passed (Buenos Aires day) and content, in the admin's order.
 // Never throws so a Blob hiccup can't take the home page down.
-export async function getLinktree(): Promise<{ events: TicketEvent[]; content: ContentItem[] }> {
-  if (!isStoreConfigured()) return { events: [], content: [] };
+export async function getLinktree(): Promise<LinkItem[]> {
+  if (!isStoreConfigured()) return [];
   try {
     const today = todayInBuenosAires();
-    const { events, content } = splitItems(await readItems());
-    return { events: events.filter((e) => e.event_date >= today), content };
+    return orderItems(await readItems()).filter((item) => isVisible(item, today));
   } catch (err) {
     console.error('tickets read failed', err);
-    return { events: [], content: [] };
+    return [];
   }
 }
 

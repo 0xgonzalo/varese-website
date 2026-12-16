@@ -5,6 +5,7 @@ export interface TicketEvent {
   venue: string;
   flyer_url: string | null;
   ticket_url: string;
+  position?: number; // manual order set from the admin
 }
 
 const DAYS = ['DOM', 'LUN', 'MAR', 'MIE', 'JUE', 'VIE', 'SAB'];
@@ -33,6 +34,7 @@ export interface ContentItem {
   tag: string; // short optional label, e.g. "VIDEO"
   image_url: string | null;
   created_at: string; // ISO timestamp
+  position?: number;
 }
 
 // Dates saved before content existed have no `kind`
@@ -44,4 +46,26 @@ export function isContent(item: LinkItem): item is ContentItem {
 
 export function itemImage(item: LinkItem): string | null {
   return isContent(item) ? item.image_url : item.flyer_url;
+}
+
+// Display order. Once the admin has ordered the links every item carries a position; data saved
+// before that falls back to the old rule (dates soonest first, then content newest first).
+export function orderItems(items: LinkItem[]): LinkItem[] {
+  if (items.every((i) => typeof i.position === 'number')) {
+    return [...items].sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
+  }
+  const events = items.filter((i) => !isContent(i)) as TicketEvent[];
+  const content = items.filter(isContent);
+  events.sort((a, b) => a.event_date.localeCompare(b.event_date));
+  content.sort((a, b) => b.created_at.localeCompare(a.created_at));
+  return [...events, ...content];
+}
+
+export function withPositions(items: LinkItem[]): LinkItem[] {
+  return items.map((item, position) => ({ ...item, position }));
+}
+
+// Past dates drop out of the public pages on their own
+export function isVisible(item: LinkItem, today: string) {
+  return isContent(item) || item.event_date >= today;
 }

@@ -1,23 +1,69 @@
 'use client';
 
-import { useEffect, useRef, useState, FormEvent } from 'react';
+import { useEffect, useRef, useState, FormEvent, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
 import { HiPencil, HiTrash, HiPlus, HiX, HiPhotograph, HiExternalLink } from 'react-icons/hi';
-import { formatEventDate, todayInBuenosAires, type ContentItem, type TicketEvent } from '@/lib/tickets';
+import { MdDragIndicator } from 'react-icons/md';
+import {
+  DndContext,
+  KeyboardSensor,
+  PointerSensor,
+  closestCenter,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+} from '@dnd-kit/core';
+import {
+  SortableContext,
+  arrayMove,
+  sortableKeyboardCoordinates,
+  useSortable,
+  verticalListSortingStrategy,
+} from '@dnd-kit/sortable';
+import { CSS } from '@dnd-kit/utilities';
+import {
+  formatEventDate,
+  isContent,
+  isVisible,
+  todayInBuenosAires,
+  type ContentItem,
+  type LinkItem,
+  type TicketEvent,
+} from '@/lib/tickets';
 import { compressImage, inputClass, labelClass } from '@/components/tickets/adminShared';
 import ContentForm from '@/components/tickets/ContentForm';
 
 type Editing = TicketEvent | 'new' | null;
 
-export default function AdminPanel({
-  events,
-  content,
-  loadError,
-}: {
-  events: TicketEvent[];
-  content: ContentItem[];
-  loadError: boolean;
-}) {
+const rowClass = 'flex items-center gap-3 border-2 p-3';
+
+// A row of the visible list; it is dragged by its handle so the page still scrolls on touch
+function SortableRow({ id, label, children }: { id: string; label: string; children: ReactNode }) {
+  const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({
+    id,
+  });
+  return (
+    <li
+      ref={setNodeRef}
+      style={{ transform: CSS.Translate.toString(transform), transition }}
+      className={`${rowClass} ${isDragging ? 'relative z-10 border-white/70 bg-neutral-900 shadow-2xl' : 'border-white/20 bg-white/5'}`}
+    >
+      <button
+        type="button"
+        ref={setActivatorNodeRef}
+        {...attributes}
+        {...listeners}
+        aria-label={`Reordenar ${label}`}
+        className="-ml-1 flex-shrink-0 cursor-grab touch-none p-1 text-white/40 transition-colors hover:text-white active:cursor-grabbing"
+      >
+        <MdDragIndicator size={22} />
+      </button>
+      {children}
+    </li>
+  );
+}
+
+export default function AdminPanel({ items, loadError }: { items: LinkItem[]; loadError: boolean }) {
   const router = useRouter();
   const [editing, setEditing] = useState<Editing>(null);
   const [editingContent, setEditingContent] = useState<ContentItem | 'new' | null>(null);
@@ -25,9 +71,43 @@ export default function AdminPanel({
   const [busyId, setBusyId] = useState<string | null>(null);
   const [listError, setListError] = useState('');
 
+  // Order while a drag is being saved (ids); null means "as the server sent it"
+  const [orderIds, setOrderIds] = useState<string[] | null>(null);
+
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  );
+
   const today = todayInBuenosAires();
-  const upcoming = events.filter((e) => e.event_date >= today);
-  const past = events.filter((e) => e.event_date < today).reverse();
+  const serverVisible = items.filter((item) => isVisible(item, today));
+  const visible = orderIds
+    ? [...serverVisible].sort((a, b) => orderIds.indexOf(a.id) - orderIds.indexOf(b.id))
+    : serverVisible;
+  const past = items
+    .filter((item): item is TicketEvent => !isVisible(item, today))
+    .sort((a, b) => b.event_date.localeCompare(a.event_date));
+
+  async function handleDragEnd({ active, over }: DragEndEvent) {
+    if (!over || active.id === over.id) return;
+    const ids = visible.map((item) => item.id);
+    const next = arrayMove(ids, ids.indexOf(String(active.id)), ids.indexOf(String(over.id)));
+    setOrderIds(next);
+    setListError('');
+    try {
+      const res = await fetch('/api/tickets/events/order', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ids: next }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error || 'No se pudo guardar el orden');
+      router.refresh();
+    } catch (err) {
+      setOrderIds(null);
+      setListError(err instanceof Error ? err.message : 'No se pudo guardar el orden');
+    }
+  }
 
   async function handleDelete(id: string) {
     setBusyId(id);
@@ -37,6 +117,7 @@ export default function AdminPanel({
       const json = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(json.error || 'No se pudo eliminar');
       setConfirmDelete(null);
+      setOrderIds(null);
       router.refresh();
     } catch (err) {
       setListError(err instanceof Error ? err.message : 'No se pudo eliminar');
@@ -101,13 +182,10 @@ export default function AdminPanel({
     );
   }
 
-  function renderRow(event: TicketEvent, isPast: boolean) {
+  function eventBody(event: TicketEvent, isPast: boolean) {
     const { date, month, day } = formatEventDate(event.event_date);
     return (
-      <li
-        key={event.id}
-        className={`flex items-center gap-4 border-2 border-white/20 bg-white/5 p-3 ${isPast ? 'opacity-50' : ''}`}
-      >
+      <>
         <div className="relative w-14 flex-shrink-0 aspect-[4/5] overflow-hidden border border-white/10 bg-white/5">
           {event.flyer_url ? (
             // eslint-disable-next-line @next/next/no-img-element
@@ -124,16 +202,15 @@ export default function AdminPanel({
           <p className="truncate font-bold uppercase tracking-wider text-white">{event.title}</p>
           <p className="truncate text-sm text-white/60">{event.venue}</p>
         </div>
-
         {renderActions(event.id, event.title, event.ticket_url, () => setEditing(event))}
-      </li>
+      </>
     );
   }
 
-  function renderContentRow(item: ContentItem) {
+  function contentBody(item: ContentItem) {
     return (
-      <li key={item.id} className="flex items-center gap-4 border-2 border-white/20 bg-white/5 p-3">
-        <div className="relative w-24 flex-shrink-0 aspect-video overflow-hidden border border-white/10 bg-white/5">
+      <>
+        <div className="relative w-20 flex-shrink-0 aspect-video overflow-hidden border border-white/10 bg-white/5">
           {item.image_url ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img src={item.image_url} alt="" className="h-full w-full object-cover" />
@@ -142,12 +219,12 @@ export default function AdminPanel({
           )}
         </div>
         <div className="min-w-0 flex-1">
-          {item.tag && <p className="text-xs font-semibold uppercase tracking-widest text-white/60">{item.tag}</p>}
+          <p className="text-xs font-semibold uppercase tracking-widest text-white/60">{item.tag || 'Contenido'}</p>
           <p className="truncate font-bold uppercase tracking-wider text-white">{item.title}</p>
           <p className="truncate text-sm text-white/60">{item.url.replace(/^https?:\/\/(www\.)?/, '')}</p>
         </div>
         {renderActions(item.id, item.title, item.url, () => setEditingContent(item))}
-      </li>
+      </>
     );
   }
 
@@ -198,36 +275,39 @@ export default function AdminPanel({
 
         <section>
           <h2 className="mb-3 text-[11px] font-semibold uppercase tracking-widest text-white/60">
-            Próximas ({upcoming.length})
+            Links visibles ({visible.length}) · arrastrá para ordenar
           </h2>
-          {upcoming.length === 0 ? (
+          {visible.length === 0 ? (
             <p className="border-2 border-white/10 px-4 py-8 text-center text-sm text-white/40">
-              No hay fechas próximas
+              No hay links cargados
             </p>
           ) : (
-            <ul className="flex flex-col gap-3">{upcoming.map((e) => renderRow(e, false))}</ul>
-          )}
-        </section>
-
-        <section className="mt-10">
-          <h2 className="mb-3 text-[11px] font-semibold uppercase tracking-widest text-white/60">
-            Contenido ({content.length}) · no vence
-          </h2>
-          {content.length === 0 ? (
-            <p className="border-2 border-white/10 px-4 py-8 text-center text-sm text-white/40">
-              No hay contenido cargado
-            </p>
-          ) : (
-            <ul className="flex flex-col gap-3">{content.map(renderContentRow)}</ul>
+            <DndContext id="links-order" sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
+              <SortableContext items={visible.map((item) => item.id)} strategy={verticalListSortingStrategy}>
+                <ul className="flex flex-col gap-3">
+                  {visible.map((item) => (
+                    <SortableRow key={item.id} id={item.id} label={item.title}>
+                      {isContent(item) ? contentBody(item) : eventBody(item, false)}
+                    </SortableRow>
+                  ))}
+                </ul>
+              </SortableContext>
+            </DndContext>
           )}
         </section>
 
         {past.length > 0 && (
           <section className="mt-10">
             <h2 className="mb-3 text-[11px] font-semibold uppercase tracking-widest text-white/60">
-              Pasadas ({past.length}) · no se muestran en /tickets
+              Fechas pasadas ({past.length}) · no se muestran
             </h2>
-            <ul className="flex flex-col gap-3">{past.map((e) => renderRow(e, true))}</ul>
+            <ul className="flex flex-col gap-3">
+              {past.map((event) => (
+                <li key={event.id} className={`${rowClass} border-white/20 bg-white/5 opacity-50`}>
+                  {eventBody(event, true)}
+                </li>
+              ))}
+            </ul>
           </section>
         )}
       </div>
@@ -239,6 +319,7 @@ export default function AdminPanel({
           onClose={() => setEditingContent(null)}
           onSaved={() => {
             setEditingContent(null);
+            setOrderIds(null);
             router.refresh();
           }}
         />
@@ -251,6 +332,7 @@ export default function AdminPanel({
           onClose={() => setEditing(null)}
           onSaved={() => {
             setEditing(null);
+            setOrderIds(null);
             router.refresh();
           }}
         />
